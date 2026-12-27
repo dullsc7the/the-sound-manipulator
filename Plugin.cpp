@@ -451,7 +451,7 @@ public:
         add.onClick = [this] {
             PopupMenu m; m.setLookAndFeel(&look);
             for (int e = 0; e < NFX; ++e) m.addItem(e + 1, names[e], ! p.loaded[e]);
-            m.showMenuAsync(PopupMenu::Options().withTargetComponent(add), [safe = Component::SafePointer<Editor>(this)](int id) {
+            m.showMenuAsync(PopupMenu::Options().withTargetComponent(add), [safe = self()](int id) {
                 if (safe == nullptr || id == 0) return;
                 safe->p.loaded[id - 1] = true; safe->set("on" + String(id - 1), 1.f); safe->select(id - 1); safe->resized(); });
         };
@@ -459,7 +459,7 @@ public:
             PopupMenu m; m.setLookAndFeel(&look);
             m.addItem(1, "Reset this loop to 0", cur >= 0); m.addItem(2, "Randomise all loaded effects");
             m.addSeparator(); m.addItem(3, "Remove this effect", cur >= 0);
-            m.showMenuAsync(PopupMenu::Options().withTargetComponent(options), [safe = Component::SafePointer<Editor>(this)](int id) {
+            m.showMenuAsync(PopupMenu::Options().withTargetComponent(options), [safe = self()](int id) {
                 if (safe != nullptr && id > 0) safe->optionChosen(id); });
         };
         more.onClick = [this] {
@@ -469,7 +469,7 @@ public:
             m.addItem(2, "Delete selected preset", i >= 0 && i < files.size());
             m.addSeparator();
             m.addItem(3, "New folder (type its name first)"); m.addItem(4, "Open presets folder"); m.addItem(5, "Refresh list");
-            m.showMenuAsync(PopupMenu::Options().withTargetComponent(more), [safe = Component::SafePointer<Editor>(this)](int id) {
+            m.showMenuAsync(PopupMenu::Options().withTargetComponent(more), [safe = self()](int id) {
                 if (safe != nullptr && id > 0) safe->fileChosen(id); });
         };
 
@@ -552,6 +552,7 @@ public:
             if (c == &drawer) animate(*c);
         }
     }
+    Component::SafePointer<Editor> self() { return Component::SafePointer<Editor>(this); }
     int firstLoaded() const { for (int e = 0; e < NFX; ++e) if (p.loaded[e]) return e; return -1; }
 
     void optionChosen(int id) {
@@ -583,7 +584,7 @@ public:
             const auto f = files[i];
             PopupMenu m; m.setLookAndFeel(&look);
             m.addSectionHeader("Delete " + f.getFileNameWithoutExtension() + "?"); m.addItem(1, "Yes, delete it"); m.addItem(2, "Cancel");
-            m.showMenuAsync(PopupMenu::Options().withTargetComponent(more), [safe = Component::SafePointer<Editor>(this), f](int r) {
+            m.showMenuAsync(PopupMenu::Options().withTargetComponent(more), [safe = self(), f](int r) {
                 if (safe == nullptr || r != 1) return;
                 if (f.moveToTrash() || f.deleteFile()) { safe->listPresets({}); safe->presetName.clear(); safe->note("Deleted " + f.getFileNameWithoutExtension()); }
                 else safe->note("Could not delete the preset");
