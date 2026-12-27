@@ -364,6 +364,25 @@ struct SoftLook : LookAndFeel_V4 {
             else p.addTriangle(cx, cy + 5 * s, cx - 6, cy - 4 * s, cx + 6, cy - 4 * s);
             g.setColour(col.withMultipliedAlpha(b.isEnabled() ? 1.f : .35f)); g.fillPath(p); return;
         }
+        if (b.getProperties().contains("icon")) {
+            g.setColour(col.withMultipliedAlpha(b.isEnabled() ? 1.f : .35f));
+            const PathStrokeType line(1.8f, PathStrokeType::curved, PathStrokeType::rounded);
+            Path p;
+            if ((int) b.getProperties()["icon"] == 1) { // trash can
+                p.startNewSubPath(cx - 7, cy - 4); p.lineTo(cx + 7, cy - 4);
+                p.startNewSubPath(cx - 3, cy - 4); p.lineTo(cx - 3, cy - 7); p.lineTo(cx + 3, cy - 7); p.lineTo(cx + 3, cy - 4);
+                p.startNewSubPath(cx - 5, cy - 4); p.lineTo(cx - 4, cy + 8); p.lineTo(cx + 4, cy + 8); p.lineTo(cx + 5, cy - 4);
+                p.startNewSubPath(cx - 1.5f, cy - 1); p.lineTo(cx - 1.5f, cy + 5);
+                p.startNewSubPath(cx + 1.5f, cy - 1); p.lineTo(cx + 1.5f, cy + 5);
+                g.strokePath(p, line);
+            } else { // undo arrow
+                p.addCentredArc(cx, cy + 1, 6.5f, 6.5f, 0.f, -1.2f, 2.9f, true);
+                g.strokePath(p, line);
+                Path head; head.addTriangle(cx - 7.8f, cy + 3.3f, cx - 10.2f, cy - 3.0f, cx - 1.9f, cy + .2f);
+                g.fillPath(head);
+            }
+            return;
+        }
         LookAndFeel_V4::drawButtonText(g, b, over, down);
     }
     void drawComboBox(Graphics& g, int w, int h, bool, int, int, int, int, ComboBox& c) override {
@@ -417,7 +436,7 @@ public:
         lf.setColour(ComboBox::backgroundColourId, shade); lf.setColour(PopupMenu::backgroundColourId, plum);
         for (int e = 0; e < NFX; ++e) { addChildComponent(rows[e]); rows[e].onClick = [this, e] { select(e); }; }
         for (auto* c : std::initializer_list<Component*>{ &add, &up, &down, &power, &amount, &tweak, &options, &prev, &next, &addLoop, &delLoop,
-                                                         &len, &scale, &mix, &out, &presets, &presetName, &save, &exportTo, &more }) addAndMakeVisible(*c);
+                                                         &len, &scale, &mix, &out, &presets, &presetName, &save, &exportTo, &more, &undoButton, &trash }) addAndMakeVisible(*c);
         for (auto* c : std::initializer_list<Component*>{ &keepPitch, &pickPrev, &pickNext }) addChildComponent(*c);
         addChildComponent(drawer);
 
@@ -430,6 +449,9 @@ public:
         for (auto* b : { &prev, &pickPrev }) b->getProperties().set("arrow", 0);
         for (auto* b : { &next, &pickNext }) b->getProperties().set("arrow", 1);
 
+        trash.getProperties().set("icon", 1); undoButton.getProperties().set("icon", 2);
+        trash.onClick = [this] { optionChosen(3); };
+        undoButton.onClick = [this] { undo(); };
         up.onClick = [this] { if (cur >= 0) { p.move(cur, -1); resized(); } };
         down.onClick = [this] { if (cur >= 0) { p.move(cur, 1); resized(); } };
         prev.onClick = [this] { show(page - 1); }; next.onClick = [this] { show(page + 1); };
@@ -458,7 +480,6 @@ public:
         options.onClick = [this] {
             PopupMenu m; m.setLookAndFeel(&look);
             m.addItem(1, "Reset this loop to 0", cur >= 0); m.addItem(2, "Randomise all loaded effects");
-            m.addSeparator(); m.addItem(3, "Remove this effect", cur >= 0);
             m.showMenuAsync(PopupMenu::Options().withTargetComponent(options), [safe = self()](int id) {
                 if (safe != nullptr && id > 0) safe->optionChosen(id); });
         };
@@ -528,7 +549,7 @@ public:
 
         wire(*this);
         setSize(1000, 660);
-        select(firstLoaded()); startTimerHz(60);
+        select(firstLoaded()); lastState = snapshot(); startTimerHz(60);
     }
     ~Editor() override { setLookAndFeel(nullptr); }
 
@@ -553,6 +574,29 @@ public:
         }
     }
     Component::SafePointer<Editor> self() { return Component::SafePointer<Editor>(this); }
+    MemoryBlock snapshot() { MemoryBlock mb; p.getStateInformation(mb); return mb; }
+    void remember() { // stores the state from before the latest change
+        auto now = snapshot();
+        if (now != lastState) { history.push_back(lastState); if (history.size() > 60) history.erase(history.begin()); lastState = now; }
+    }
+    void undo() {
+        remember();
+        if (history.empty()) return;
+        const auto old = history.back(); history.pop_back();
+        p.setStateInformation(old.getData(), (int)old.getSize());
+        lastState = snapshot();
+        presets.setSelectedId(0, dontSendNotification);
+        const int keepPage = page;
+        select(cur >= 0 && p.loaded[cur] ? cur : firstLoaded()); show(keepPage);
+        note("Undone");
+    }
+    // the box at the top follows the effect preset of the selected effect
+    void syncTop() {
+        const int v = cur < 0 ? 0 : p.picks[cur].load(), shown = presets.getSelectedId();
+        if (shown > 0 && shown < 100000) return; // a saved preset is shown: leave it
+        const int id = v > 100 ? 200000 + cur * 20 + v - 101 : v > 0 ? 100000 + cur * 10 + v - 1 : 0;
+        if (id != shown) presets.setSelectedId(id, dontSendNotification);
+    }
     int firstLoaded() const { for (int e = 0; e < NFX; ++e) if (p.loaded[e]) return e; return -1; }
 
     void optionChosen(int id) {
@@ -565,6 +609,7 @@ public:
                 set("on" + String(e), 1.f);
                 p.picks[e] = 0;
             }
+            presets.setSelectedId(0, dontSendNotification); syncTop();
         }
         if (id == 3 && cur >= 0) { p.loaded[cur] = false; p.picks[cur] = 0; select(firstLoaded()); resized(); }
     }
@@ -642,12 +687,14 @@ public:
         return true;
     }
     void loadFactory(int e, int i) {
+        presets.setSelectedId(100000 + e * 10 + i, dontSendNotification);
         p.applyFactory(e, i);
         set("on" + String(e), 1.f); set("amt" + String(e), factory[i].amt);
         if (canKeepPitch(e)) set("keep" + String(e), 0.f);
         select(e); resized(); note("Loaded " + String(names[e]) + ": " + factory[i].name);
     }
     void loadRhythm(int e, int i) {
+        presets.setSelectedId(200000 + e * 20 + i, dontSendNotification);
         p.applyRhythm(e, i);
         set("on" + String(e), 1.f); set("amt" + String(e), .8f);
         if (canKeepPitch(e)) set("keep" + String(e), 0.f);
@@ -745,7 +792,7 @@ public:
             amtA = std::make_unique<SA>(p.params, "amt" + String(e), amount);
             percent(amount);
         }
-        show(0);
+        syncTop(); show(0); resized();
     }
     void resized() override {
         presets.setBounds(420, 46, 190, 30); presetName.setBounds(616, 46, 140, 30);
@@ -756,10 +803,11 @@ public:
             rows[e].setVisible(p.loaded[e]);
             if (p.loaded[e]) { rows[e].setButtonText(String(++number) + ". " + names[e]); rows[e].setBounds(20, y, 170, 21); y += 22; }
         }
-        power.setBounds(210, 90, 90, 32); amount.setBounds(370, 90, 330, 32); tweak.setBounds(714, 90, 150, 32); options.setBounds(872, 90, 108, 32);
+        power.setBounds(210, 90, 90, 32); amount.setBounds(370, 90, keepPitch.isVisible() ? 216 : 330, 32); tweak.setBounds(714, 90, 150, 32); options.setBounds(872, 90, 108, 32);
         prev.setBounds(210, 134, 30, 28); next.setBounds(330, 134, 30, 28); addLoop.setBounds(366, 134, 30, 28); delLoop.setBounds(398, 134, 30, 28);
         len.setBounds(440, 134, 112, 28);
-        pickPrev.setBounds(568, 134, 30, 28); pickNext.setBounds(818, 134, 30, 28); keepPitch.setBounds(860, 134, 120, 28);
+        pickPrev.setBounds(568, 134, 30, 28); pickNext.setBounds(818, 134, 30, 28); keepPitch.setBounds(594, 90, 112, 32);
+        undoButton.setBounds(906, 134, 34, 28); trash.setBounds(946, 134, 34, 28);
         scale.setBounds(260, 612, 122, 28); mix.setBounds(430, 612, 286, 28); out.setBounds(800, 612, 176, 28);
     }
     void paint(Graphics& g) override {
@@ -785,7 +833,7 @@ public:
         const bool fresh = tick < messageUntil;
         g.setColour(ink.withAlpha(fresh ? jmin(1.f, (messageUntil - tick) / 30.f) : .65f));
         g.drawText(fresh ? message : String(cur >= 0 ? hints[cur] : "Add an effect to begin"), 420, 12, 558, 26, Justification::centredRight);
-        for (auto r : { Rectangle<float>(306, 90, 400, 32), Rectangle<float>(204, 610, 182, 32),
+        for (auto r : { Rectangle<float>(306, 90, keepPitch.isVisible() ? 284.f : 400.f, 32), Rectangle<float>(204, 610, 182, 32),
                         Rectangle<float>(392, 610, 330, 32), Rectangle<float>(742, 610, 240, 32) }) softPanel(g, r, shade, 15);
         g.setColour(cream); g.setFont(14.f);
         g.drawText("Amount", 316, 90, 60, 32, Justification::centredLeft);
@@ -871,6 +919,8 @@ private:
         tweak.setToggleState(drawerWanted, dontSendNotification);
         const bool hasPick = pickName().isNotEmpty();
         pickPrev.setVisible(hasPick); pickNext.setVisible(hasPick);
+        trash.setEnabled(cur >= 0);
+        if (tick % 15 == 0 && ! ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown()) remember();
         ++tick; energy += ((p.playing ? 1.f : 0.f) - energy) * .08f; fadeIn *= .9f;
         open += ((drawerWanted ? 1.f : 0.f) - open) * .2f;
         drawer.setVisible(open > .02f);
@@ -899,7 +949,8 @@ private:
     float height[16] {}, speed[16] {}, wob[16] {}, last[16] {}; int lastStep = -1;
     SoftLook look; Ecchifier& p; int cur = -1, page = 0, tick = 0, messageUntil = 0; bool drawing = false, drawerWanted = false;
     Rectangle<float> grid { 210, 172, 770, 423 };
-    TextButton up, down, keepPitch, rows[NFX], add, options, tweak, power, prev, next, addLoop, delLoop, pickPrev, pickNext, save, exportTo, more;
+    TextButton up, down, keepPitch, rows[NFX], add, options, tweak, power, prev, next, addLoop, delLoop, pickPrev, pickNext, save, exportTo, more, undoButton, trash;
+    MemoryBlock lastState; std::vector<MemoryBlock> history;
     Slider amount, mix, out; ComboBox len, scale, presets; TextEditor presetName; Drawer drawer;
     std::unique_ptr<SA> amtA, mixA, outA, knobA[NK];
     std::unique_ptr<BA> powA, keepA;
@@ -908,3 +959,4 @@ private:
 };
 AudioProcessorEditor* Ecchifier::createEditor() { return new Editor(*this); }
 AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new Ecchifier(); }
+
